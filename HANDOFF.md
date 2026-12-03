@@ -1,6 +1,6 @@
 # N+ TL;DR RLHF Reproduction Handoff
 
-Last updated: 2026-12-02 UTC
+Last updated: 2026-12-03 UTC
 
 Remote path: `/scratch/work/kompatj1/summarize_from_feedback_details`
 Repo fork: `git@github.com:jankomp/summarize_from_feedback_details.git`
@@ -9,10 +9,10 @@ Original clone commit: `ee77a9abc31f5338365ee087945c5bcafac7f1ca`
 
 ## Current State
 
-The tanh/HERO-style N+ TL;DR experiment family completed training and has
-generated/evaluated 200 held-out validation prompts. The SFT-anchored frontier
-judge results show the expected ordering, but the direct residual-vs-naive
-comparison is effectively tied at 200 prompts.
+The tanh/HERO-style N+ TL;DR experiment family completed training and has now
+been judged on 1000 held-out validation prompts. The SFT-anchored 200-prompt
+frontier judge results show the expected ordering, and the 1000-prompt direct
+comparison confirms that residual-vs-naive is effectively tied.
 
 SFT-anchored frontier results on 200 validation prompts:
 
@@ -30,50 +30,109 @@ residual vs vanilla: 116W / 63L / 21T, win rate ignoring ties 0.6480
 naive vs vanilla:    134W / 53L / 13T, win rate ignoring ties 0.7166
 ```
 
+Direct frontier results on 1000 validation prompts:
+
+```text
+residual vs naive:    442W / 438L / 120T, win rate ignoring ties 0.5023
+residual vs vanilla:  618W / 294L / 88T, win rate ignoring ties 0.6776
+naive vs vanilla:     648W / 279L / 73T, win rate ignoring ties 0.6990
+```
+
 Interpretation: proxy composition clearly improves over vanilla in this run, but
-there is not yet evidence that residual composition beats naive composition. The
-residual-vs-naive result should be re-run on more prompts before making a method
-claim.
+there is no evidence that residual composition beats naive composition at the
+current reward-model data scale.
 
 ## Active Job
 
-Submitted a 1000-prompt generation job on 2026-12-02:
+Submitted half-reward-model-query jobs on 2026-12-03 to test whether residual
+learning helps more when the learned reward model has fewer preference pairs.
+The reward-model training set is halved from 92832 to 46416 preference pairs;
+the dependent PPO jobs keep the full 1000000-query PPO budget.
 
 ```text
-21997201 nplus-pythia28-tanh-hero-frontier-generate-1000-20261202
+22038408 nplus-pythia28-residual-rm-tanh-hero-halfq-h200ellis1n-20261203
+         completed successfully
+22038409 nplus-pythia28-vanilla-rm-tanh-hero-halfq-h200ellis1n-20261203
+         failed after training/eval during model save because scratch quota was full
+22055641 nplus-pythia28-vanilla-rm-tanh-hero-halfq-h200ellis1n-20261203
+         replacement vanilla RM job after freeing quota
 partition: gpu-h200-141g-ellis
-output: outputs/nplus_pythia28_tanh_hero_frontier_1000
 ```
 
-This job generates SFT plus the three tanh/HERO policies on the first 1000
-validation prompts. It does not run the frontier judge and does not need an
-OpenAI API key.
-
-Files added for this job:
+Dependent full-PPO jobs:
 
 ```text
-scripts/evaluate_nplus_sft_multi_policy_frontier.py
-run_nplus_pythia28_tanh_hero_frontier_generate_1000_20261202.sh
+22038414 nplus-pythia28-residual-proxy-ppo-tanh-hero-halfq-h200ellis1n-20261203
+         dependency: afterok:22038408
+22038415 nplus-pythia28-naive-proxy-ppo-tanh-hero-halfq-h200ellis1n-20261203
+         canceled after dependency became unsatisfied
+22038416 nplus-pythia28-vanilla-ppo-tanh-hero-halfq-h200ellis1n-20261203
+         canceled after dependency became unsatisfied
+22055662 nplus-pythia28-naive-proxy-ppo-tanh-hero-halfq-h200ellis1n-20261203
+         dependency: afterok:22055641
+22055664 nplus-pythia28-vanilla-ppo-tanh-hero-halfq-h200ellis1n-20261203
+         dependency: afterok:22055641
+```
+
+Storage repair on 2026-12-03:
+
+```text
+Deleted old outputs/smoke (~26G) and the partial failed vanilla halfq RM
+checkpoint (~3.3G). This brought scratch quota use down from 214G/214G to about
+197G/214G before resubmitting the vanilla side.
+```
+
+Original dependency plan was:
+
+```text
+22038415 nplus-pythia28-naive-proxy-ppo-tanh-hero-halfq-h200ellis1n-20261203
+         dependency: afterok:22038409
+22038416 nplus-pythia28-vanilla-ppo-tanh-hero-halfq-h200ellis1n-20261203
+         dependency: afterok:22038409
+```
+
+Files added for this job family:
+
+```text
+run_nplus_pythia28_vanilla_rm_tanh_hero_halfq_h200ellis1n_20261203.sh
+run_nplus_pythia28_residual_rm_tanh_hero_halfq_h200ellis1n_20261203.sh
+run_nplus_pythia28_vanilla_ppo_tanh_hero_halfq_h200ellis1n_20261203.sh
+run_nplus_pythia28_naive_proxy_ppo_tanh_hero_halfq_h200ellis1n_20261203.sh
+run_nplus_pythia28_residual_proxy_ppo_tanh_hero_halfq_h200ellis1n_20261203.sh
+```
+
+Model directories for this job family:
+
+```text
+models/EleutherAI/pythia-2.8b-deduped/reward_model_vanilla_s1_44413_tanh_hero_halfq_h200ellis1n
+models/EleutherAI/pythia-2.8b-deduped/reward_model_residual_proxy_s1_44413_tanh_hero_halfq_h200ellis1n
+models/EleutherAI/pythia-2.8b-deduped/policy_model_vanilla_rm_s1_44413_tanh_hero_halfq_h200ellis1n
+models/EleutherAI/pythia-2.8b-deduped/policy_model_naive_proxy_s1_44413_tanh_hero_halfq_h200ellis1n
+models/EleutherAI/pythia-2.8b-deduped/policy_model_residual_proxy_s1_44413_tanh_hero_halfq_h200ellis1n
 ```
 
 Check progress with:
 
 ```bash
 cd /scratch/work/kompatj1/summarize_from_feedback_details
-squeue -j 21997201 -o "%.18i %.60j %.10T %.10M %.80R %.24P"
-sacct -j 21997201 --format=JobID,JobName%60,State,ExitCode,Start,End,Elapsed -P
-tail -80 logs/nplus-pythia28-tanh-hero-frontier-generate-1000-20261202-21997201.out
-tail -80 logs/nplus-pythia28-tanh-hero-frontier-generate-1000-20261202-21997201.err
-wc -l outputs/nplus_pythia28_tanh_hero_frontier_1000/policy_scores.jsonl
+squeue -j 22038414,22055641,22055662,22055664 -o "%.18i %.70j %.10T %.10M %.80R %.24P"
+sacct -j 22038408,22038409,22038414,22055641,22055662,22055664 --format=JobID,JobName%70,State,ExitCode,Start,End,Elapsed -P
+tail -80 logs/nplus-pythia28-residual-rm-tanh-hero-halfq-h200ellis1n-20261203-22038408.out
+tail -80 logs/nplus-pythia28-vanilla-rm-tanh-hero-halfq-h200ellis1n-20261203-22055641.out
 ```
 
-Expected final row count is 4000: `sft`, `vanilla`, `naive`, and `residual`
-times 1000 prompts.
+Scheduler note for future runs: use the Ellis priority H200 partition
+`--partition=gpu-h200-141g-ellis` and include an explicit GPU request such as
+`--gpus=1` or `--gpus-per-node=4`. CPU-only jobs are not allowed on GPU
+partitions, so do not submit future GPU-partition jobs without a GPU request.
 
 ## Next Frontier Judge Run
 
-After `policy_scores.jsonl` reaches 4000 rows, run the direct comparisons from a
-clone/environment with `OPENAI_API_KEY` or `AALTO_OPENAI_API_KEY` set:
+After the half-query PPO jobs finish, generate SFT plus the three half-query
+policies on held-out prompts and run the direct comparisons from a
+clone/environment with `OPENAI_API_KEY` or `AALTO_OPENAI_API_KEY` set.
+
+The previous 1000-prompt direct judge command was:
 
 ```bash
 python scripts/evaluate_frontier_pairwise_judge.py \
