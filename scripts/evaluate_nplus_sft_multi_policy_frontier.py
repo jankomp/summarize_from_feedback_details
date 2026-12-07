@@ -43,6 +43,7 @@ def generate_summaries(
 
     generation_config = GenerationConfig(
         max_new_tokens=max_new_tokens,
+        min_new_tokens=max_new_tokens,
         temperature=temperature + 1e-7,
         top_k=0.0,
         top_p=1.0,
