@@ -187,6 +187,43 @@ def preference_from_winner(winner: str, left_is_a: bool, left: str, right: str) 
     return left if winner_is_left else right
 
 
+def empty_summary_judgment(
+    response_left: str,
+    response_right: str,
+    left_is_a: bool,
+    left: str,
+    right: str,
+) -> dict[str, Any] | None:
+    left_empty = not response_left.strip()
+    right_empty = not response_right.strip()
+    if not left_empty and not right_empty:
+        return None
+    if left_empty and right_empty:
+        return {
+            "winner": "tie",
+            "preferred_policy": "tie",
+            "faithfulness": "tie",
+            "coverage": "tie",
+            "conciseness": "tie",
+            "reason": "both summaries are empty",
+            "auto_judged": True,
+        }
+
+    preferred = right if left_empty else left
+    preferred_is_a = (preferred == left and left_is_a) or (preferred == right and not left_is_a)
+    winner = "A" if preferred_is_a else "B"
+    empty_policy = left if left_empty else right
+    return {
+        "winner": winner,
+        "preferred_policy": preferred,
+        "faithfulness": winner,
+        "coverage": winner,
+        "conciseness": winner,
+        "reason": f"{empty_policy} summary is empty",
+        "auto_judged": True,
+    }
+
+
 def aggregate(rows: list[dict[str, Any]], pairs: list[tuple[str, str]]) -> dict[str, Any]:
     metrics: dict[str, Any] = {}
     for left, right in pairs:
@@ -194,12 +231,15 @@ def aggregate(rows: list[dict[str, Any]], pairs: list[tuple[str, str]]) -> dict[
         left_wins = sum(row["preferred_policy"] == left for row in pair_rows)
         right_wins = sum(row["preferred_policy"] == right for row in pair_rows)
         ties = sum(row["preferred_policy"] == "tie" for row in pair_rows)
+        auto_judged = sum(bool(row.get("auto_judged")) for row in pair_rows)
         non_ties = left_wins + right_wins
         metrics[f"{left}_vs_{right}"] = {
             "n": len(pair_rows),
             f"{left}_wins": left_wins,
             f"{right}_wins": right_wins,
             "ties": ties,
+            "auto_judged": auto_judged,
+            "api_judged": len(pair_rows) - auto_judged,
             f"{left}_win_rate_all": left_wins / len(pair_rows) if pair_rows else None,
             f"{left}_win_rate_ignoring_ties": left_wins / non_ties if non_ties else None,
         }
@@ -249,25 +289,38 @@ def main() -> None:
                 row_right = policies[right]
                 response_a = row_left["summary"] if left_is_a else row_right["summary"]
                 response_b = row_right["summary"] if left_is_a else row_left["summary"]
-                judgment = call_openai_judge(
-                    judge_prompt(row_left["post"], response_a, response_b),
-                    model,
-                    request_timeout,
-                    max_retries,
+                empty_judgment = empty_summary_judgment(
+                    row_left["summary"],
+                    row_right["summary"],
+                    left_is_a,
+                    left,
+                    right,
                 )
-                winner = judgment.get("winner", "tie")
-                preferred = preference_from_winner(winner, left_is_a, left, right)
+                if empty_judgment is None:
+                    judgment = call_openai_judge(
+                        judge_prompt(row_left["post"], response_a, response_b),
+                        model,
+                        request_timeout,
+                        max_retries,
+                    )
+                    winner = judgment.get("winner", "tie")
+                    judgment = {
+                        "winner": winner if winner in {"A", "B", "tie"} else "tie",
+                        "preferred_policy": preference_from_winner(winner, left_is_a, left, right),
+                        "faithfulness": judgment.get("faithfulness", "tie"),
+                        "coverage": judgment.get("coverage", "tie"),
+                        "conciseness": judgment.get("conciseness", "tie"),
+                        "reason": judgment.get("reason", ""),
+                        "auto_judged": False,
+                    }
+                else:
+                    judgment = empty_judgment
                 result = {
                     "prompt_index": prompt_index,
                     "policy_x": left,
                     "policy_y": right,
                     "policy_x_position": "A" if left_is_a else "B",
-                    "winner": winner if winner in {"A", "B", "tie"} else "tie",
-                    "preferred_policy": preferred,
-                    "faithfulness": judgment.get("faithfulness", "tie"),
-                    "coverage": judgment.get("coverage", "tie"),
-                    "conciseness": judgment.get("conciseness", "tie"),
-                    "reason": judgment.get("reason", ""),
+                    **judgment,
                 }
                 handle.write(json.dumps(result) + "\n")
                 handle.flush()
