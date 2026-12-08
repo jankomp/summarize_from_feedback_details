@@ -1,6 +1,6 @@
 # N+ TL;DR RLHF Reproduction Handoff
 
-Last updated: 2026-12-03 UTC
+Last updated: 2026-12-08 UTC
 
 Remote path: `/scratch/work/kompatj1/summarize_from_feedback_details`
 Repo fork: `git@github.com:jankomp/summarize_from_feedback_details.git`
@@ -42,7 +42,105 @@ Interpretation: proxy composition clearly improves over vanilla in this run, but
 there is no evidence that residual composition beats naive composition at the
 current reward-model data scale.
 
+Half-query SFT-anchored 1000-prompt frontier judge results:
+
+```text
+vanilla PPO vs SFT:      2W / 997L / 1T
+naive proxy vs SFT:    618W / 355L / 27T, win rate ignoring ties 0.6351
+residual proxy vs SFT: 647W / 345L / 8T,  win rate ignoring ties 0.6522
+```
+
+The half-query vanilla PPO checkpoint is mostly collapsed: 927/1000 generated
+validation summaries are empty even after matching PPO validation generation
+with fixed `min_new_tokens=max_new_tokens`. The pairwise judge script now
+auto-scores empty-vs-nonempty comparisons as a win for the nonempty summary and
+empty-vs-empty as a tie to avoid unnecessary API calls.
+
 ## Active Job
+
+Submitted quarter-reward-model-query jobs on 2026-12-08 to test whether the
+residual method separates more clearly from naive summation at lower feedback
+budgets. The reward-model training set is quartered from 92832 to 23208
+preference pairs; all PPO jobs keep the full 1000000-query PPO budget/steps.
+
+Storage repair before submission:
+
+```text
+Deleted top-level /scratch/work/kompatj1/.cache and pip-cache.
+Deleted obsolete exploratory 2.8B checkpoints not used by current full/half
+tanh/HERO analysis:
+  reward_model_residual_proxy_s1_44413_h200ellis1n
+  reward_model_residual_proxy_s1_44413_hero_norm_reg_h200ellis1n
+  policy_model_naive_proxy_s1_44413_h200short
+  policy_model_naive_proxy_s1_44413_hero_norm_h200ellis1n
+  policy_model_residual_proxy_s1_44413_h200rm_h200ellis1n
+  policy_model_residual_proxy_s1_44413_hero_norm_reg_h200ellis1n
+Kept reward_composition, reward_composition_LLM, and the current tanh/HERO
+full-query and half-query checkpoints/results.
+Scratch after cleanup: about 152G used / 49G available.
+```
+
+Quarter-query reward-model jobs:
+
+```text
+22165141 nplus-pythia28-vanilla-rm-tanh-hero-quarterq-h200ellis1n-20261208
+         trains vanilla RM on 23208 preference pairs
+22165142 nplus-pythia28-residual-rm-tanh-hero-quarterq-h200ellis1n-20261208
+         trains residual RM on 23208 preference pairs
+partition: gpu-h200-141g-ellis
+```
+
+Quarter-query dependent PPO jobs:
+
+```text
+22165144 nplus-pythia28-vanilla-ppo-tanh-hero-quarterq-h200ellis1n-20261208
+         dependency: afterok:22165141
+22165145 nplus-pythia28-naive-proxy-ppo-tanh-hero-quarterq-h200ellis1n-20261208
+         dependency: afterok:22165141
+22165146 nplus-pythia28-residual-proxy-ppo-tanh-hero-quarterq-h200ellis1n-20261208
+         dependency: afterok:22165142
+```
+
+Quarter-query proxy-only PPO baseline:
+
+```text
+22165143 nplus-pythia28-proxy-only-ppo-tanh-hero-quarterq-h200ellis1n-20261208
+         no RM dependency; uses HERO-normalized proxy reward only
+```
+
+Files added for this job family:
+
+```text
+run_nplus_pythia28_vanilla_rm_tanh_hero_quarterq_h200ellis1n_20261208.sh
+run_nplus_pythia28_residual_rm_tanh_hero_quarterq_h200ellis1n_20261208.sh
+run_nplus_pythia28_vanilla_ppo_tanh_hero_quarterq_h200ellis1n_20261208.sh
+run_nplus_pythia28_naive_proxy_ppo_tanh_hero_quarterq_h200ellis1n_20261208.sh
+run_nplus_pythia28_residual_proxy_ppo_tanh_hero_quarterq_h200ellis1n_20261208.sh
+run_nplus_pythia28_proxy_only_ppo_tanh_hero_quarterq_h200ellis1n_20261208.sh
+```
+
+Expected model directories:
+
+```text
+models/EleutherAI/pythia-2.8b-deduped/reward_model_vanilla_s1_44413_tanh_hero_quarterq_h200ellis1n
+models/EleutherAI/pythia-2.8b-deduped/reward_model_residual_proxy_s1_44413_tanh_hero_quarterq_h200ellis1n
+models/EleutherAI/pythia-2.8b-deduped/policy_model_vanilla_rm_s1_44413_tanh_hero_quarterq_h200ellis1n
+models/EleutherAI/pythia-2.8b-deduped/policy_model_naive_proxy_s1_44413_tanh_hero_quarterq_h200ellis1n
+models/EleutherAI/pythia-2.8b-deduped/policy_model_residual_proxy_s1_44413_tanh_hero_quarterq_h200ellis1n
+models/EleutherAI/pythia-2.8b-deduped/policy_model_proxy_only_s1_44413_tanh_hero_quarterq_h200ellis1n
+```
+
+Check progress with:
+
+```bash
+cd /scratch/work/kompatj1/summarize_from_feedback_details
+squeue -j 22165141,22165142,22165143,22165144,22165145,22165146 -o "%.18i %.80j %.10T %.10M %.80R %.24P"
+sacct -j 22165141,22165142,22165143,22165144,22165145,22165146 --format=JobID,JobName%80,State,ExitCode,Start,End,Elapsed -P
+tail -80 logs/nplus-pythia28-vanilla-rm-tanh-hero-quarterq-h200ellis1n-20261208-22165141.out
+tail -80 logs/nplus-pythia28-residual-rm-tanh-hero-quarterq-h200ellis1n-20261208-22165142.out
+```
+
+## Completed Half-Query Job
 
 Submitted half-reward-model-query jobs on 2026-12-03 to test whether residual
 learning helps more when the learned reward model has fewer preference pairs.
@@ -155,6 +253,27 @@ scripts/evaluate_frontier_pairwise_judge.py
 
 The script resumes from existing `frontier_comparisons.jsonl`, so use a fresh
 `--output-dir` for a clean run.
+
+## Future Grouped Bar Chart Figure
+
+After the quarter-query PPO jobs finish, generate SFT plus the quarter-query
+vanilla/naive/residual/proxy-only policies on the same 1000 validation prompts
+and run SFT-anchored pairwise judging. The intended figure should show
+improvement over SFT by feedback-query budget:
+
+```text
+x-axis groups: feedback preference-pair budget used by the learned RM
+               full = 92832, half = 46416, quarter = 23208
+bars per group: vanilla PPO, naive learned+proxy PPO, residual learned+proxy PPO
+bar height: win-rate vs SFT minus 0.5, using frontier judge results
+labels: actual query/pair budget on each group
+dashed horizontal reference: proxy-only PPO vs SFT
+```
+
+The diagnostic hypothesis is that vanilla may fail to improve over SFT at lower
+RM data budgets, while proxy composition remains positive and residual
+composition may separate more clearly from naive summation at the quarter-query
+budget.
 
 ## Data Availability
 
