@@ -21,6 +21,7 @@ class PairwiseResult:
     losses: int
     ties: int
     color: str
+    label_color: str = "black"
 
     @property
     def n(self) -> int:
@@ -38,16 +39,11 @@ class PairwiseResult:
     def tie_rate(self) -> float:
         return self.ties / self.n
 
-    @property
-    def net_improvement(self) -> float:
-        return self.win_rate - self.loss_rate
-
-
 RESULTS = [
-    PairwiseResult("Proxy", 653, 330, 17, "#8f8f8f"),
-    PairwiseResult("Vanilla", 655, 269, 76, "#4c78a8"),
-    PairwiseResult("Naive", 764, 206, 30, "#f58518"),
-    PairwiseResult("Residual", 775, 192, 33, "#54a24b"),
+    PairwiseResult("Proxy", 653, 330, 17, "gray"),
+    PairwiseResult("Vanilla", 655, 269, 76, "gold"),
+    PairwiseResult("Naive", 764, 206, 30, "red"),
+    PairwiseResult("Residual", 775, 192, 33, "blue", "white"),
 ]
 
 
@@ -67,18 +63,19 @@ def main() -> None:
     )
 
     labels = [result.method for result in RESULTS]
-    values = [result.net_improvement for result in RESULTS]
+    values = [result.win_rate for result in RESULTS]
     colors = [result.color for result in RESULTS]
 
-    fig, ax = plt.subplots(figsize=(6.4, 3.6), constrained_layout=True)
-    bars = ax.bar(labels, values, color=colors, edgecolor="#333333", linewidth=0.7, width=0.68)
+    fig, ax = plt.subplots(figsize=(7.1, 3.8), constrained_layout=True)
+    bars = ax.bar(labels, values, color=colors, edgecolor="#333333", linewidth=0.7, width=0.82, zorder=2)
 
-    ax.axhline(0, color="#333333", linewidth=1.0)
     ax.grid(axis="y", color="#d9d9d9", linewidth=0.8, alpha=0.8)
     ax.set_axisbelow(True)
     ax.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1.0, decimals=0))
-    ax.set_ylim(0, 0.72)
-    ax.set_ylabel("Net win-rate margin over SFT")
+    ax.set_ylim(0.5, 1.0)
+    ax.set_xlim(-0.6, 3.75)
+    ax.set_xlabel("Fine-tuning method")
+    ax.set_ylabel("Win rate over SFT model (%)")
     ax.set_title("Frontier judge preference against SFT")
 
     for spine in ("top", "right"):
@@ -89,20 +86,24 @@ def main() -> None:
         y = bar.get_height()
         ax.text(
             x,
-            y + 0.046,
+            y - 0.025,
             f"{result.win_rate:.1%}",
             ha="center",
-            va="bottom",
+            va="top",
             fontweight="bold",
+            fontsize=12,
+            color=result.label_color,
+            zorder=3,
         )
         ax.text(
             x,
-            y + 0.021,
-            f"W-L-T: {result.wins}-{result.losses}-{result.ties}",
+            y - 0.061,
+            f"{result.wins}W/{result.losses}L/{result.ties}T",
             ha="center",
-            va="bottom",
-            fontsize=9.5,
-            color="#444444",
+            va="top",
+            fontsize=9.0,
+            color=result.label_color,
+            zorder=3,
         )
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
